@@ -76,6 +76,8 @@ export type PageBoundaryDefinition = {
   directory: string;
   componentId: string;
   filePath: string;
+  /** From `export const head = { title }` in the boundary component. */
+  head?: { title: string };
 };
 
 export type PageError = Readonly<{ status: number; message: string }>;

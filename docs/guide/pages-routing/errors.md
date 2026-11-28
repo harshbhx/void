@@ -114,6 +114,40 @@ Error components handle these exceptions on page GET and HEAD requests. API rout
 
 Use [`c.status()`](./loaders.md#response-status) instead when you want an error status while rendering the requested page with its normal props.
 
+## Page titles
+
+Error pages use the default titles `Not Found` and `Internal Server Error`, with your [`titleTemplate`](./head.md#page-title-templates) applied. To set your own, export a `head` with a string `title` from `_not-found` or `_error`:
+
+::: code-group
+
+```tsx [React]
+// pages/_not-found.tsx
+export const head = { title: 'Page not found' };
+```
+
+```vue [Vue]
+<!-- pages/_not-found.vue -->
+<script lang="ts">
+export const head = { title: 'Page not found' };
+</script>
+```
+
+```svelte [Svelte]
+<!-- pages/_not-found.svelte -->
+<script module lang="ts">
+  export const head = { title: 'Page not found' };
+</script>
+```
+
+```tsx [Solid]
+// pages/_not-found.tsx
+export const head = { title: 'Page not found' };
+```
+
+:::
+
+Declare it as an object literal with `title` as its only field; Void reads it from the source, so other forms are ignored with a warning. An `_error` title applies to every status that component renders.
+
 ## Nested errors
 
 Put an error component in a subdirectory to customize that section. Void uses the closest one and keeps its surrounding layouts. If a layout fails, an error component outside that layout handles it. If an error component fails, Void tries an outer one, then its built-in error page.

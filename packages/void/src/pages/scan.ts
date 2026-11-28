@@ -26,6 +26,7 @@ import {
   readStaticExports,
   staticExports,
   staticLiteral,
+  unwrapStaticExpression,
 } from '../shared/static-exports.ts';
 import { MARKDOWN_SCRIPT_RE, scriptBlocks } from './island-imports.ts';
 import { resolveNamedLayout } from './layout-resolution.ts';
@@ -159,6 +160,53 @@ function componentLayout(source: string, filename: string): ComponentLayout {
     };
   }
   return { layout: undefined, warnings: [] };
+}
+
+type BoundaryHead = {
+  head: { title: string } | undefined;
+  /** Head exports the scan ignores, reported once by scanPages. */
+  warnings: Array<string>;
+};
+
+const HEAD_EXPORT: ReadonlySet<string> = new Set(['head']);
+
+/** The `title` of an `export const head = { title: '...' }` in a boundary component. */
+function boundaryHead(source: string, filename: string): BoundaryHead {
+  const ignored = (reason: string) =>
+    `pages: head in '${filename}' is ignored. ${reason} Declare it as \`export const head = { title: 'Page not found' }\`.`;
+  for (const script of scriptBlocks(source, filename)) {
+    // `export let head` in a Svelte instance script declares a prop of that name.
+    if (script.instance || !script.source.includes('head')) {
+      continue;
+    }
+    const exports = readStaticExports(script.filename, script.source, HEAD_EXPORT);
+    if (exports.unreadable.has('head')) {
+      return {
+        head: undefined,
+        warnings: [ignored('Re-exported heads and other export forms are not read.')],
+      };
+    }
+    const initializer = unwrapStaticExpression(exports.initializers.get('head'));
+    if (!initializer) {
+      continue;
+    }
+    const properties = (
+      initializer.type === 'ObjectExpression' ? initializer.properties : []
+    ) as Array<AstNode>;
+    const only = properties.length === 1 ? properties[0] : undefined;
+    const key = only?.type === 'Property' && !only.computed ? (only.key as AstNode) : undefined;
+    const title =
+      (isIdentifier(key) ? key.name : staticLiteral(key)) === 'title'
+        ? staticLiteral(only?.value as AstNode | undefined)
+        : undefined;
+    return typeof title === 'string'
+      ? { head: { title }, warnings: [] }
+      : {
+          head: undefined,
+          warnings: [ignored('It must be an object literal whose only field is a string `title`.')],
+        };
+  }
+  return { head: undefined, warnings: [] };
 }
 
 const TRANSPARENT_EXPRESSION_TYPES = new Set([
@@ -389,11 +437,18 @@ export async function scanPages(root: string, options?: PageScanOptions): Promis
           throw new Error(`pages: Ambiguous boundary files '${prior.filePath}' and '${file}'.`);
         }
       }
+      const { head, warnings } = deriveFromSource(
+        join(pagesDir, file),
+        'page-boundary-head',
+        (source) => boundaryHead(source, file),
+      );
+      warnPageSettings(pagesDir, warnings);
       boundaries.push({
         kind: boundary[1] as PageBoundaryDefinition['kind'],
         directory,
         componentId: base,
         filePath: file,
+        ...(head && { head }),
       });
       continue;
     }
