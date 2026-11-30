@@ -287,6 +287,32 @@ describe('init scaffold arguments', () => {
     }
   });
 
+  it.each(['vite', 'vite-plus'] as const)(
+    'writes an ESM Vite config for a CommonJS starter using %s',
+    async (toolchain) => {
+      await withTempDirAsync(async (root) => {
+        writeFileSync(join(root, 'package.json'), JSON.stringify({ type: 'commonjs' }));
+
+        await runInitCommand(
+          root,
+          parseInitArgs([
+            `--toolchain=${toolchain}`,
+            '--framework=svelte',
+            '--starter=static',
+            '--deploy=none',
+          ]),
+        );
+
+        const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+        expect(pkg.type).toBe('commonjs');
+        const viteConfig = readFileSync(join(root, 'vite.config.mts'), 'utf8');
+        expect(viteConfig).toContain(`from "${toolchain}"`);
+        expect(viteConfig).toContain('from "@void/svelte/plugin"');
+        expect(existsSync(join(root, 'vite.config.ts'))).toBe(false);
+      });
+    },
+  );
+
   it('fails with the missing flag instead of prompting when stdin is not a terminal', async () => {
     const root = mkdtempSync(join(tmpdir(), 'void-init-flags-missing-'));
     try {
@@ -2230,7 +2256,7 @@ describe('isScaffoldableEmptyProject', () => {
     });
   });
 
-  it('replaces stale vp starter scripts when plain Vite is selected', async () => {
+  it('replaces Vite+ starter scripts when plain Vite is selected', async () => {
     const root = mkdtempSync(join(tmpdir(), 'void-init-'));
     try {
       writeFileSync(
@@ -2265,6 +2291,7 @@ describe('isScaffoldableEmptyProject', () => {
       expect(pkg.devDependencies.vite).toBe('^8.0.10');
       expect(pkg.devDependencies['vite-plus']).toBeUndefined();
       expect(pkg.devDependencies['@cloudflare/oxlint-config']).toBeUndefined();
+      expect(readFileSync(join(root, 'svelte.config.mjs'), 'utf8')).toBe('export default {};\n');
       const viteConfig = readFileSync(join(root, 'vite.config.ts'), 'utf8');
       expect(viteConfig).toContain('from "vite"');
       expect(viteConfig).not.toContain('lint:');
@@ -2272,6 +2299,52 @@ describe('isScaffoldableEmptyProject', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it('re-scaffolds a Svelte workspace starter when its generated config remains', async () => {
+    await withTempDirAsync(async (workspace) => {
+      writeFileSync(join(workspace, 'pnpm-workspace.yaml'), "packages:\n  - 'apps/*'\n");
+      const root = join(workspace, 'apps', 'site');
+      mkdirSync(root, { recursive: true });
+      writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'site', type: 'commonjs' }));
+      const args = parseInitArgs([
+        '--toolchain',
+        'vite-plus',
+        '--framework',
+        'svelte',
+        '--starter',
+        'static',
+        '--deploy',
+        'none',
+      ]);
+      await runInitCommand(root, args);
+
+      for (const entry of [
+        'pages',
+        'public',
+        'vite.config.mts',
+        'void.config.ts',
+        '.void-wrangler.jsonc',
+      ]) {
+        rmSync(join(root, entry), { recursive: true, force: true });
+      }
+      expect(isScaffoldableEmptyProject(root)).toBe(true);
+      await runInitCommand(root, args);
+
+      expect(existsSync(join(root, 'pages', 'index.svelte'))).toBe(true);
+      expect(readFileSync(join(root, 'vite.config.mts'), 'utf8')).toContain('@void/svelte/plugin');
+    });
+  });
+
+  it('returns false when the Svelte config has user content', () => {
+    withTempDir((root) => {
+      writeFileSync(
+        join(root, 'svelte.config.mjs'),
+        'export default { compilerOptions: { dev: true } };\n',
+      );
+
+      expect(isScaffoldableEmptyProject(root)).toBe(false);
+    });
   });
 
   it('returns false when app files already exist', () => {
@@ -2523,7 +2596,7 @@ describe('isScaffoldableEmptyProject', () => {
         {
           value: 'mysql',
           label: 'MySQL',
-          hint: 'Scaffolds the same starter with MySQL, a generated migration, a seed file, and writes database: "mysql" to void.config.ts.',
+          hint: 'Scaffolds the same starter with MySQL, a generated migration, a seed file, and writes MySQL settings to void.config.ts.',
         },
         {
           value: 'static',
@@ -2534,6 +2607,29 @@ describe('isScaffoldableEmptyProject', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it('opts a newly scaffolded MySQL starter into DATETIME auth columns without enabling auth', async () => {
+    await withTempDirAsync(async (root) => {
+      await runInitCommand(
+        root,
+        parseInitArgs([
+          '--framework',
+          'react',
+          '--toolchain',
+          'vite',
+          '--starter',
+          'mysql',
+          '--deploy',
+          'none',
+          '--no-git',
+          '--no-install',
+        ]),
+      );
+      const config = readConfig(root);
+      expect(config.database).toEqual({ dialect: 'mysql', authDateType: 'datetime' });
+      expect(config.auth).toBeUndefined();
+    });
   });
 
   it('scaffolds a static Pages starter without database files', async () => {

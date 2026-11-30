@@ -92,9 +92,7 @@ Action errors that reach a client boundary keep their HTTP status and public mes
 
 ## HTTP exceptions
 
-Throw an `HTTPException` to show a specific error. Void renders the selected `_error` inside the page's layouts at or above the error component's directory, including any named layout at those positions. Deeper layouts are dropped. With `layout = false`, the error renders on its own. To keep a section's navigation, [add an `_error` in that section](#nested-errors).
-
-A suspended account can return `403` with an explanation.
+If a suspended user visits the account page, you can explain why they can’t open it. Throw an `HTTPException` from the loader with the status and message you want them to see.
 
 ```ts
 // pages/account.server.ts
@@ -114,39 +112,7 @@ Error components handle these exceptions on page GET and HEAD requests. API rout
 
 Use [`c.status()`](./loaders.md#response-status) instead when you want an error status while rendering the requested page with its normal props.
 
-## Page titles
-
-Error pages use the default titles `Not Found` and `Internal Server Error`, with your [`titleTemplate`](./head.md#page-title-templates) applied. To set your own, export a `head` with a string `title` from `_not-found` or `_error`:
-
-::: code-group
-
-```tsx [React]
-// pages/_not-found.tsx
-export const head = { title: 'Page not found' };
-```
-
-```vue [Vue]
-<!-- pages/_not-found.vue -->
-<script lang="ts">
-export const head = { title: 'Page not found' };
-</script>
-```
-
-```svelte [Svelte]
-<!-- pages/_not-found.svelte -->
-<script module lang="ts">
-  export const head = { title: 'Page not found' };
-</script>
-```
-
-```tsx [Solid]
-// pages/_not-found.tsx
-export const head = { title: 'Page not found' };
-```
-
-:::
-
-Declare it as an object literal with `title` as its only field; Void reads it from the source, so other forms are ignored with a warning. An `_error` title applies to every status that component renders.
+Void renders the error inside the layouts at or above the `_error` file, including named layouts. With `layout = false`, the error renders on its own. To keep a section’s navigation visible, put an `_error` in that section.
 
 ## Nested errors
 

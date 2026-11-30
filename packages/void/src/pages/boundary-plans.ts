@@ -9,14 +9,11 @@ export type BoundaryPlan = {
   kind: 'error' | 'not-found';
   source: string;
   layouts: Array<string>;
-  head?: { title: string };
 };
 export type PageBoundaryPlans = {
   notFound?: string;
   notFoundErrors?: Array<string>;
   errors: Array<string>;
-  /** Titles a boundary component declares, by plan id. */
-  heads?: Record<string, { title: string }>;
   catches: Array<{ depth: number; plan: string }>;
 };
 export type BoundaryManifest = {
@@ -25,20 +22,6 @@ export type BoundaryManifest = {
   root?: string;
   rootErrors?: Array<string>;
 };
-/** The declared heads of the plans a request may render, keyed by plan id. */
-export function boundaryHeads(
-  plans: BoundaryManifest['plans'],
-  ids: ReadonlyArray<string | undefined>,
-): Pick<PageBoundaryPlans, 'heads'> {
-  const heads: Record<string, { title: string }> = {};
-  for (const id of ids) {
-    const head = id ? plans[id]?.head : undefined;
-    if (id && head) {
-      heads[id] = head;
-    }
-  }
-  return Object.keys(heads).length > 0 ? { heads } : {};
-}
 const encloses = (outer: string, inner: string) =>
   !outer || outer === inner || inner.startsWith(outer + '/');
 
@@ -67,7 +50,7 @@ export function createBoundaryManifest(scan: PageScanResult): BoundaryManifest {
     };
     const errors = candidates.filter((b) => b.kind === 'error');
     const notFound = candidates.find((b) => b.kind === 'not-found');
-    const entry: PageBoundaryPlans = {
+    pages[page.componentId] = {
       ...(notFound
         ? {
             notFound: add(notFound),
@@ -81,10 +64,6 @@ export function createBoundaryManifest(scan: PageScanResult): BoundaryManifest {
         depth: layouts.filter((l) => encloses(l.directory, b.directory)).length,
         plan: add(b),
       })),
-    };
-    pages[page.componentId] = {
-      ...entry,
-      ...boundaryHeads(plans, [entry.notFound, ...(entry.notFoundErrors ?? []), ...entry.errors]),
     };
   }
   const root = scan.boundaries?.find((b) => b.kind === 'not-found' && !b.directory);
@@ -107,7 +86,6 @@ export function createBoundaryManifest(scan: PageScanResult): BoundaryManifest {
     }
     pages[id] = {
       errors: rootErrors,
-      ...boundaryHeads(plans, [id, ...rootErrors]),
       catches: rootErrors.map((plan) => ({ depth: plans[id].layouts.length, plan })),
     };
     return { plans, pages, root: id, rootErrors };

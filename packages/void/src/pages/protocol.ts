@@ -74,13 +74,7 @@ type PageRenderOptions = {
   renderMode?: PageRenderMode;
   /** Dev server build: rejected deferred props keep their raw error message. */
   dev?: boolean;
-  boundaries?: {
-    notFound?: string;
-    notFoundErrors?: Array<string>;
-    errors: Array<string>;
-    /** Titles the boundary components declare, by plan id. */
-    heads?: Record<string, { title: string }>;
-  };
+  boundaries?: { notFound?: string; notFoundErrors?: Array<string>; errors: Array<string> };
 };
 type AssetTags = {
   css: string;
@@ -535,7 +529,6 @@ async function renderPageFailure(
       continue;
     }
     attempted.add(component);
-    const declaredTitle = options?.boundaries?.heads?.[component];
     const page: PageObject = {
       component,
       props: { error: { status, message } },
@@ -545,17 +538,16 @@ async function renderPageFailure(
       errors: null,
       head: {
         ...head,
-        title: declaredTitle
-          ? resolveHead(configHead, middlewareHead, declaredTitle)?.title
-          : (head?.title ??
-            resolveHead(configHead, middlewareHead, {
-              title:
-                status === 404
-                  ? 'Not Found'
-                  : recoverHttpError && status !== 500
-                    ? message
-                    : 'Internal Server Error',
-            })?.title),
+        title:
+          head?.title ??
+          resolveHead(configHead, middlewareHead, {
+            title:
+              status === 404
+                ? 'Not Found'
+                : recoverHttpError && status !== 500
+                  ? message
+                  : 'Internal Server Error',
+          })?.title,
       },
     };
     try {

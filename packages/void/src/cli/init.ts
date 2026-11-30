@@ -1,5 +1,5 @@
-import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { parseArgs } from 'node:util';
 import { isRecord } from '@void/deploy-core';
@@ -55,11 +55,13 @@ import type { DeploymentPlatform } from './project.ts';
 import {
   createPagesStarterTemplate,
   detectScaffoldFrameworkFromDependencies,
+  getGeneratedViteConfigPath,
   getScaffoldTsconfigCompilerOptions,
   SCAFFOLD_BASE_DEV_DEPENDENCIES,
   SCAFFOLD_FRAMEWORKS,
   SCAFFOLD_FRAMEWORK_OPTIONS,
   SCAFFOLD_GITIGNORE_LINES,
+  SCAFFOLD_SVELTE_CONFIG,
   SCAFFOLD_TOOLCHAIN_OPTIONS,
 } from './template.ts';
 import type { ScaffoldFramework, ScaffoldStarterMode, ScaffoldToolchain } from './template.ts';
@@ -580,6 +582,15 @@ export function isScaffoldableEmptyProject(root: string): boolean {
     }
     if (entry.name === 'pnpm-workspace.yaml' && isEmptyProjectAllowedPnpmWorkspaceFile(root)) {
       continue;
+    }
+    if (entry.name === SCAFFOLD_SVELTE_CONFIG.filename && entry.isFile()) {
+      try {
+        if (readFileSync(join(root, entry.name), 'utf8') === SCAFFOLD_SVELTE_CONFIG.content) {
+          continue;
+        }
+      } catch {
+        return false;
+      }
     }
     if (entry.name.startsWith('README')) {
       continue;
@@ -1274,7 +1285,7 @@ async function promptStarterMode(starter?: ScaffoldStarterMode): Promise<Scaffol
       {
         value: 'mysql',
         label: 'MySQL',
-        hint: 'Scaffolds the same starter with MySQL, a generated migration, a seed file, and writes database: "mysql" to void.config.ts.',
+        hint: 'Scaffolds the same starter with MySQL, a generated migration, a seed file, and writes MySQL settings to void.config.ts.',
       },
       {
         value: 'static',
@@ -1958,12 +1969,51 @@ export function resolveProjectInstall(
   };
 }
 
+/** Write a recovery command that preserves npm's project and user configuration layers. */
+function writeNpxInstallRecovery(root: string, npmrc: string, args: Array<string>): string {
+  const file = '.void/retry-npm-install.cjs';
+  const path = join(root, file);
+  const script = `const { spawnSync } = require('node:child_process');
+const { copyFileSync, existsSync, mkdtempSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join, resolve } = require('node:path');
+
+const root = resolve(__dirname, '..');
+const npmrc = resolve(root, ${JSON.stringify(relative(root, npmrc))});
+const prefix = mkdtempSync(join(tmpdir(), 'void-init-'));
+const { npm_config_workspace, NPM_CONFIG_WORKSPACE, ...env } = process.env;
+const shell = process.platform === 'win32';
+const prefixArg = shell ? '"' + prefix + '"' : prefix;
+
+try {
+  if (existsSync(npmrc)) {
+    copyFileSync(npmrc, join(prefix, '.npmrc'));
+  }
+  const result = spawnSync(
+    'npx',
+    ['--prefix', prefixArg, '--workspaces=false', ...${JSON.stringify(args)}],
+    { cwd: root, shell, env, stdio: 'inherit' },
+  );
+  if (result.error) throw result.error;
+  process.exitCode = result.status ?? 1;
+  if (process.exitCode === 0) rmSync(__filename);
+} finally {
+  rmSync(prefix, { recursive: true, force: true });
+}
+`;
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, script);
+  return file;
+}
+
 /** Install the project's dependencies. Returns how long the installer ran, in milliseconds. */
 export async function installProjectDependencies(
   root: string,
   install: ProjectInstall,
+  report: Pick<InitReport, 'unfinished'> = { unfinished: undefined },
 ): Promise<number> {
   const { installer, command, args } = install;
+  let recoveryFile: string | undefined;
   const result = await runBehindSpinner(
     `Installing dependencies with ${installer}`,
     command,
@@ -1973,12 +2023,42 @@ export async function installProjectDependencies(
       shell: command !== process.execPath && process.platform === 'win32',
       failed: `Failed to install dependencies with ${installer}`,
     },
+    (directory) => {
+      try {
+        const { npm_config_workspace: _lower, NPM_CONFIG_WORKSPACE: _upper, ...env } = process.env;
+        const shell = process.platform === 'win32';
+        const options = { cwd: root, shell, env, stdio: 'pipe' as const, timeout: 10_000 };
+        const npmPrefix = execFileSync('npm', ['--force', '--workspaces=null', 'prefix'], options);
+        const npmrc = join(npmPrefix.toString().replace(/\r?\n$/, ''), '.npmrc');
+        writeFileSync(join(directory, '.npmrc'), existsSync(npmrc) ? readFileSync(npmrc) : '');
+        const prefix = resolve(directory);
+        const prefixArg = shell ? quoteShellArgument(prefix) : prefix;
+        if (report.unfinished !== undefined && install.manualCommand) {
+          try {
+            recoveryFile = writeNpxInstallRecovery(root, npmrc, args);
+            const recovery = commandInProject(root, `node ${recoveryFile}`);
+            report.unfinished = report.unfinished.replace(
+              commandInProject(root, install.manualCommand),
+              () => recovery,
+            );
+          } catch {
+            // A recovery file is optional when the automatic retry can run.
+          }
+        }
+        return { args: ['--prefix', prefixArg, '--workspaces=false', ...args], env };
+      } catch {
+        return undefined;
+      }
+    },
   );
 
   if (result.status !== 0) {
     throw new Error(`${installer} install failed with exit code ${result.status ?? 'unknown'}`);
   }
 
+  if (recoveryFile) {
+    rmSync(join(root, recoveryFile), { force: true });
+  }
   return result.durationMs;
 }
 
@@ -2022,17 +2102,6 @@ function scaffoldPagesApp(
 ): boolean {
   const packageJsonPath = join(root, 'package.json');
   const packageJsonExisted = existsSync(packageJsonPath);
-  const template = createPagesStarterTemplate({
-    framework,
-    starterMode,
-    toolchain,
-    voidPackageSpec: resolveScaffoldDependencySpec(root, 'void', getOwnVersion()),
-    adapterPackageSpec: resolveScaffoldDependencySpec(
-      root,
-      SCAFFOLD_FRAMEWORKS[framework].adapterPackage,
-      getOwnVersion(),
-    ),
-  });
   let pkg: JsonObject = {};
 
   if (packageJsonExisted) {
@@ -2053,6 +2122,19 @@ function scaffoldPagesApp(
   if (!pkg.type) {
     pkg.type = 'module';
   }
+
+  const template = createPagesStarterTemplate({
+    framework,
+    starterMode,
+    toolchain,
+    packageType: pkg.type,
+    voidPackageSpec: resolveScaffoldDependencySpec(root, 'void', getOwnVersion()),
+    adapterPackageSpec: resolveScaffoldDependencySpec(
+      root,
+      SCAFFOLD_FRAMEWORKS[framework].adapterPackage,
+      getOwnVersion(),
+    ),
+  });
 
   const scripts = asRecord(pkg.scripts) ?? {};
   pkg.scripts = scripts;
@@ -2259,11 +2341,6 @@ export default defineConfig({
 `;
 }
 
-function getGeneratedViteConfigPath(root: string): 'vite.config.ts' | 'vite.config.mts' {
-  const pkg = readPackageJson(root);
-  return pkg?.type === 'module' ? 'vite.config.ts' : 'vite.config.mts';
-}
-
 function noteManualViteConfigSetup(configPath?: string): void {
   const target = configPath ?? 'your framework Vite config';
   note(
@@ -2352,7 +2429,13 @@ function ensureExistingProjectViteConfig(
 
   const configPath = findViteConfig(root);
   if (!configPath) {
-    writeFileIfMissing(root, getGeneratedViteConfigPath(root), getBasicVoidViteConfig(), report);
+    const packageType = readPackageJson(root)?.type;
+    writeFileIfMissing(
+      root,
+      getGeneratedViteConfigPath(packageType),
+      getBasicVoidViteConfig(),
+      report,
+    );
     return;
   }
 
@@ -2937,7 +3020,7 @@ async function runInitSteps(root: string, report: InitReport, initArgs?: InitArg
     report.unfinished = migrationMode
       ? `Run \`${manualInstall}\`, then \`${manualMigration}\` to finish setup`
       : `Run \`${manualInstall}\` to finish setup`;
-    const duration = await installProjectDependencies(root, install);
+    const duration = await installProjectDependencies(root, install, report);
     report.done(`Installed dependencies in ${formatDuration(duration)}`);
   } else if (packageDependencyRemoved && !workspaceSubpackageSkip) {
     // The project is installed, so its user has a way to run the installer.

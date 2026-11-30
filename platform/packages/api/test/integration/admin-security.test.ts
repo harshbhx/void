@@ -1,3 +1,5 @@
+import { DEFAULT_SECURITY_MODEL, SECURITY_MODEL_IDS } from '@void/platform/security-models';
+import { defaultSecurityPolicy } from '@void/platform/security-policy';
 import type { SecurityPolicy } from '@void/platform/security-policy';
 import { eq } from 'drizzle-orm';
 import {
@@ -23,6 +25,7 @@ import {
   liveProject,
   saveSecurityPolicy,
   securityBindings,
+  securityOff,
   storedSecurityPolicy,
 } from './security-fixtures.ts';
 import { askPublic, setupGate } from './security-gate-fixtures.ts';
@@ -91,10 +94,11 @@ async function readPolicy(): Promise<SecurityPolicy> {
 describe('admin security pages', () => {
   it('capability off: shows the install command, hides the nav item, refuses every write (I13)', async () => {
     const { project } = await liveProject(env);
-    expect(text(await (await get('/admin/security', env)).text())).toContain(
+    const offEnv = securityOff(env);
+    expect(text(await (await get('/admin/security', offEnv)).text())).toContain(
       'void platform upgrade --security-audits',
     );
-    expect(text(await (await get('/admin/users', env)).text())).not.toContain('/admin/security');
+    expect(text(await (await get('/admin/users', offEnv)).text())).not.toContain('/admin/security');
     for (const path of [
       '/admin/security/policy',
       '/admin/security/budget',
@@ -102,7 +106,7 @@ describe('admin security pages', () => {
       `/admin/projects/${project.id}/security/model`,
       `/admin/projects/${project.id}/security/rescan`,
     ]) {
-      expect([path, (await post(path, {}, env)).status]).toEqual([path, 501]);
+      expect([path, (await post(path, {}, offEnv)).status]).toEqual([path, 501]);
     }
     expect(await env.db.select().from(operatorEvents)).toEqual([]);
   });
@@ -129,6 +133,27 @@ describe('admin security pages', () => {
     ]);
     // The old revision is refused, so a stale form cannot overwrite a newer change.
     expect((await post('/admin/security/budget', { ...fields, step: 'apply' })).status).toBe(409);
+  });
+
+  it('preserves saved token and spend limits through an admin policy edit', async () => {
+    const limits = {
+      ...defaultSecurityPolicy().limits,
+      maxInputTokens: 1_200_000,
+      maxScanUsd: 2.58,
+    };
+    await saveSecurityPolicy(env, { revision: 4, limits });
+    const fields = {
+      expectedRevision: '4',
+      mode: 'all',
+      defaultModel: DEFAULT_SECURITY_MODEL,
+      concurrency: '5',
+      timeoutMinutes: String(limits.timeoutMinutes),
+      ...Object.fromEntries(SECURITY_MODEL_IDS.map((id) => ['allow:' + id, 'yes'])),
+    };
+    const path = '/admin/security/policy';
+    expect((await post(path, { ...fields, step: 'preview' })).status).toBe(200);
+    expect((await post(path, { ...fields, step: 'apply' })).status).toBe(302);
+    expect((await readPolicy()).limits).toEqual({ ...limits, concurrency: 5 });
   });
 
   it('offers no bypass while findings hold a public request, and refuses one (I6)', async () => {

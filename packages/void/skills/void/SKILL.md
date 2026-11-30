@@ -32,6 +32,8 @@ For a one-time deployment elsewhere, connect to that platform, then set
 `VOID_API_URL` for the deploy command and pass `--project <slug>`. This preserves
 the app's existing saved destination, including when the target project is new.
 
+Static PR previews: `void deploy --platform cloudflare --preview pr-<n> --json` (deploy production first); remove with `void project preview delete pr-<n> --platform cloudflare`.
+
 Use `void deploy --skip-migrations` when database migrations run separately; it skips application and authentication SQL for that invocation. Ensure the code supports the current database schema and follow `docs/guide/deployment.md` for the release workflow.
 
 ## Task Routing
@@ -62,7 +64,6 @@ Use `void deploy --skip-migrations` when database migrations run separately; it 
 | Connected apps and artifact preparation    | `docs/guide/platform/administration/connected-apps.md`, `docs/reference/api/deploy.md`    |
 | Deployment and CI                          | `docs/guide/deployment.md`, `docs/reference/cli/deploy.md`                                |
 | Install or maintain a company platform     | `docs/guide/self-hosted-platform.md`, `docs/reference/cli/platform-installation.md`       |
-| Develop or deploy a platform fork          | `docs/guide/platform-development.md`, `docs/guide/self-hosted-platform.md`                |
 | Platform administration                    | `docs/guide/platform-administration.md`, `docs/reference/cli/platform.md`                 |
 | Security audits, scan before public        | `docs/guide/platform/administration/security-audits.md`                                   |
 | Security audit admin commands              | `docs/reference/cli/platform-security.md`                                                 |
